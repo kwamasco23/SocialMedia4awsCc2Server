@@ -1,3 +1,4 @@
+
 from flask import (
     Flask,
     render_template,
@@ -29,6 +30,7 @@ from prometheus_client import (
 )
 
 from models import db, User, Post, Comment
+
 from forms import (
     RegisterForm,
     LoginForm,
@@ -40,6 +42,7 @@ import os
 import uuid
 import time
 import logging
+import platform
 
 
 # ======================================================
@@ -48,7 +51,9 @@ import logging
 
 app = Flask(__name__)
 
-BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+BASE_DIR = os.path.abspath(
+    os.path.dirname(__file__)
+)
 
 app.config["SECRET_KEY"] = os.environ.get(
     "SECRET_KEY",
@@ -84,6 +89,27 @@ login_manager.login_view = "login"
 login_manager.init_app(app)
 
 
+@login_manager.user_loader
+def load_user(user_id):
+
+    return db.session.get(
+        User,
+        int(user_id)
+    )
+
+
+# ======================================================
+# LOGGING
+# ======================================================
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s"
+)
+
+logger = logging.getLogger(__name__)
+
+
 # ======================================================
 # FILE UPLOADS
 # ======================================================
@@ -97,6 +123,7 @@ ALLOWED_EXTENSIONS = {
 
 
 def allowed_file(filename):
+
     return (
         "." in filename
         and filename.rsplit(".", 1)[1].lower()
@@ -105,23 +132,16 @@ def allowed_file(filename):
 
 
 def save_picture(file):
-    """
-    Save an uploaded image into:
-    static/uploads/
 
-    Returns the generated filename.
-    """
-
-    if not file:
-        return None
-
-    if not file.filename:
+    if not file or not file.filename:
         return None
 
     if not allowed_file(file.filename):
+
         logger.warning(
             f"Rejected file upload: {file.filename}"
         )
+
         return None
 
     extension = file.filename.rsplit(
@@ -144,12 +164,10 @@ def save_picture(file):
     )
 
     try:
+
         file.save(filepath)
 
         if not os.path.exists(filepath):
-            logger.error(
-                f"File was not created: {filepath}"
-            )
             return None
 
         logger.info(
@@ -159,22 +177,12 @@ def save_picture(file):
         return filename
 
     except Exception:
+
         logger.exception(
             "Error while saving uploaded image"
         )
+
         return None
-
-
-# ======================================================
-# LOGGING
-# ======================================================
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(message)s"
-)
-
-logger = logging.getLogger(__name__)
 
 
 # ======================================================
@@ -196,6 +204,7 @@ REQUEST_LATENCY = Histogram(
 
 @app.before_request
 def before_request():
+
     request.start_time = time.perf_counter()
 
 
@@ -212,13 +221,9 @@ def after_request(response):
             status=response.status_code
         ).inc()
 
-        duration = 0.0
-
-        if hasattr(request, "start_time"):
-            duration = (
-                time.perf_counter()
-                - request.start_time
-            )
+        duration = (
+            time.perf_counter() - request.start_time
+        )
 
         REQUEST_LATENCY.labels(
             endpoint=endpoint
@@ -276,7 +281,7 @@ def ready():
 def info():
 
     return {
-        "hostname": os.uname().nodename,
+        "hostname": platform.node(),
         "environment": os.environ.get(
             "ENVIRONMENT",
             "development"
@@ -289,20 +294,7 @@ def info():
 
 
 # ======================================================
-# LOGIN MANAGER
-# ======================================================
-
-@login_manager.user_loader
-def load_user(user_id):
-
-    return db.session.get(
-        User,
-        int(user_id)
-    )
-
-
-# ======================================================
-# AUTHENTICATION
+# REGISTRATION
 # ======================================================
 
 @app.route(
@@ -321,9 +313,7 @@ def register():
 
         if existing_user:
 
-            flash(
-                "Username already exists"
-            )
+            flash("Username already exists")
 
             return redirect(
                 url_for("register")
@@ -339,16 +329,13 @@ def register():
         )
 
         db.session.add(user)
-
         db.session.commit()
 
         logger.info(
             f"User registered: {user.username}"
         )
 
-        flash(
-            "Registration successful"
-        )
+        flash("Registration successful")
 
         return redirect(
             url_for("login")
@@ -359,6 +346,10 @@ def register():
         form=form
     )
 
+
+# ======================================================
+# LOGIN
+# ======================================================
 
 @app.route(
     "/login",
@@ -389,9 +380,7 @@ def login():
                 url_for("index")
             )
 
-        flash(
-            "Invalid username or password"
-        )
+        flash("Invalid username or password")
 
     return render_template(
         "login.html",
@@ -399,13 +388,13 @@ def login():
     )
 
 
+# ======================================================
+# LOGOUT
+# ======================================================
+
 @app.route("/logout")
 @login_required
 def logout():
-
-    logger.info(
-        f"User logged out: {current_user.username}"
-    )
 
     logout_user()
 
@@ -431,38 +420,17 @@ def index():
 
         image_file = None
 
-        # ----------------------------------------------
-        # SAVE IMAGE
-        # ----------------------------------------------
-
         if form.image.data:
-
-            logger.info(
-                f"Image upload received from "
-                f"{current_user.username}: "
-                f"{form.image.data.filename}"
-            )
 
             image_file = save_picture(
                 form.image.data
             )
 
-            if image_file:
-
-                logger.info(
-                    f"Image filename stored in post: "
-                    f"{image_file}"
-                )
-
-            else:
+            if not image_file:
 
                 flash(
                     "The image could not be uploaded."
                 )
-
-        # ----------------------------------------------
-        # CREATE POST
-        # ----------------------------------------------
 
         post = Post(
             content=form.content.data,
@@ -471,44 +439,29 @@ def index():
         )
 
         db.session.add(post)
-
         db.session.commit()
 
         logger.info(
-            f"Post created by "
-            f"{current_user.username} "
-            f"(image={image_file})"
+            f"Post created by {current_user.username}"
         )
 
         return redirect(
             url_for("index")
         )
 
-    # ----------------------------------------------
-    # FEED
-    # ----------------------------------------------
-
-    followed_users = (
-        current_user.followed.all()
-    )
+    followed_users = current_user.followed.all()
 
     followed_ids = [
         user.id
         for user in followed_users
     ]
 
-    followed_ids.append(
-        current_user.id
-    )
+    followed_ids.append(current_user.id)
 
     posts = (
         Post.query
-        .filter(
-            Post.user_id.in_(followed_ids)
-        )
-        .order_by(
-            Post.id.desc()
-        )
+        .filter(Post.user_id.in_(followed_ids))
+        .order_by(Post.id.desc())
         .all()
     )
 
@@ -516,6 +469,45 @@ def index():
         "index.html",
         form=form,
         posts=posts
+    )
+
+
+# ======================================================
+# SEARCH USERS
+# ======================================================
+
+@app.route("/search")
+@login_required
+def search_users():
+
+    query = request.args.get(
+        "q",
+        ""
+    ).strip()
+
+    users = []
+
+    if query:
+
+        users = (
+            User.query
+            .filter(
+                User.username.ilike(f"%{query}%")
+            )
+            .filter(
+                User.id != current_user.id
+            )
+            .order_by(
+                User.username.asc()
+            )
+            .limit(30)
+            .all()
+        )
+
+    return render_template(
+        "search.html",
+        users=users,
+        query=query
     )
 
 
@@ -537,6 +529,10 @@ def profile(username):
     )
 
 
+# ======================================================
+# EDIT PROFILE
+# ======================================================
+
 @app.route(
     "/edit_profile",
     methods=["GET", "POST"]
@@ -557,15 +553,11 @@ def edit_profile():
             )
 
             if picture:
-
                 current_user.profile_pic = picture
 
         db.session.commit()
 
-        logger.info(
-            f"Profile updated by "
-            f"{current_user.username}"
-        )
+        flash("Profile updated successfully")
 
         return redirect(
             url_for(
@@ -581,10 +573,13 @@ def edit_profile():
 
 
 # ======================================================
-# FOLLOW SYSTEM
+# FOLLOW USER
 # ======================================================
 
-@app.route("/follow/<int:user_id>")
+@app.route(
+    "/follow/<int:user_id>",
+    methods=["GET", "POST"]
+)
 @login_required
 def follow(user_id):
 
@@ -593,24 +588,37 @@ def follow(user_id):
         user_id
     )
 
-    if (
-        user.id != current_user.id
-        and user not in current_user.followed
-    ):
+    if user.id == current_user.id:
+
+        flash("You cannot follow yourself")
+
+    elif not current_user.is_following(user):
 
         current_user.followed.append(user)
 
         db.session.commit()
 
+        flash(
+            f"You are now following {user.username}"
+        )
+
     return redirect(
-        url_for(
+        request.referrer
+        or url_for(
             "profile",
             username=user.username
         )
     )
 
 
-@app.route("/unfollow/<int:user_id>")
+# ======================================================
+# UNFOLLOW USER
+# ======================================================
+
+@app.route(
+    "/unfollow/<int:user_id>",
+    methods=["GET", "POST"]
+)
 @login_required
 def unfollow(user_id):
 
@@ -619,14 +627,19 @@ def unfollow(user_id):
         user_id
     )
 
-    if user in current_user.followed:
+    if current_user.is_following(user):
 
         current_user.followed.remove(user)
 
         db.session.commit()
 
+        flash(
+            f"You unfollowed {user.username}"
+        )
+
     return redirect(
-        url_for(
+        request.referrer
+        or url_for(
             "profile",
             username=user.username
         )
@@ -634,7 +647,7 @@ def unfollow(user_id):
 
 
 # ======================================================
-# LIKE SYSTEM
+# LIKE POST
 # ======================================================
 
 @app.route("/like/<int:post_id>")
@@ -648,14 +661,38 @@ def like(post_id):
 
     if current_user not in post.liked_by:
 
-        post.liked_by.append(
-            current_user
-        )
+        post.liked_by.append(current_user)
 
         db.session.commit()
 
     return redirect(
-        url_for("index")
+        request.referrer
+        or url_for("index")
+    )
+
+
+# ======================================================
+# UNLIKE POST
+# ======================================================
+
+@app.route("/unlike/<int:post_id>")
+@login_required
+def unlike(post_id):
+
+    post = db.get_or_404(
+        Post,
+        post_id
+    )
+
+    if current_user in post.liked_by:
+
+        post.liked_by.remove(current_user)
+
+        db.session.commit()
+
+    return redirect(
+        request.referrer
+        or url_for("index")
     )
 
 
@@ -675,25 +712,33 @@ def comment(post_id):
         post_id
     )
 
-    text = request.form.get(
+    comment_text = request.form.get(
         "text",
         ""
     ).strip()
 
-    if text:
+    if comment_text:
 
-        comment = Comment(
-            text=text,
-            user_id=current_user.id,
-            post_id=post.id
-        )
+        if len(comment_text) > 300:
 
-        db.session.add(comment)
+            flash(
+                "Comments cannot exceed 300 characters."
+            )
 
-        db.session.commit()
+        else:
+
+            new_comment = Comment(
+                text=comment_text,
+                user_id=current_user.id,
+                post_id=post.id
+            )
+
+            db.session.add(new_comment)
+            db.session.commit()
 
     return redirect(
-        url_for("index")
+        request.referrer
+        or url_for("index")
     )
 
 
@@ -703,7 +748,6 @@ def comment(post_id):
 
 if __name__ == "__main__":
 
-    # Make sure upload directory exists
     os.makedirs(
         app.config["UPLOAD_FOLDER"],
         exist_ok=True
@@ -728,5 +772,3 @@ if __name__ == "__main__":
         host="0.0.0.0",
         port=port
     )
-
-
